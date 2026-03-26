@@ -542,3 +542,41 @@ async def test_import_project_name_and_location(tmpdir, controller):
     with open(zip_path, "rb") as f:
         project = await import_project(controller, str(uuid.uuid4()), f, name="hello", location=str(tmpdir / "test"))
     assert project.name == "hello-1"
+
+
+async def test_import_project_with_corrupt_snapshot(tmpdir, controller):
+    """
+    A corrupt .gns3project file in the snapshots directory should be
+    skipped with a warning, not abort the entire project import.
+    """
+
+    project_id = str(uuid.uuid4())
+    topology = {
+        "project_id": str(uuid.uuid4()),
+        "name": "test",
+        "topology": {},
+        "version": "2.0.0"
+    }
+
+    with open(str(tmpdir / "project.gns3"), 'w+') as f:
+        json.dump(topology, f)
+
+    # Create a corrupt snapshot (not a valid zip)
+    os.makedirs(str(tmpdir / "snapshots"), exist_ok=True)
+    with open(str(tmpdir / "snapshots" / "corrupt_190925_012030.gns3project"), 'w+') as f:
+        f.write("this is not a zip file")
+
+    zip_path = str(tmpdir / "project.zip")
+    with zipfile.ZipFile(zip_path, 'w') as myzip:
+        myzip.write(str(tmpdir / "project.gns3"), "project.gns3")
+        myzip.write(
+            str(tmpdir / "snapshots" / "corrupt_190925_012030.gns3project"),
+            "snapshots/corrupt_190925_012030.gns3project"
+        )
+
+    with open(zip_path, "rb") as f:
+        project = await import_project(controller, project_id, f)
+
+    # Import should succeed despite the corrupt snapshot
+    assert project.name == "test"
+    assert project.id == project_id

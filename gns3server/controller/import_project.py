@@ -258,9 +258,11 @@ async def _import_snapshots(snapshots_path, project_name, project_id):
                     with zipfile.ZipFile(f) as zip_file:
                         await wait_run_in_executor(zip_file.extractall, tmpdir)
             except OSError as e:
-                raise aiohttp.web.HTTPConflict(text="Cannot open snapshot '{}': {}".format(os.path.basename(snapshot), e))
+                log.warning("Skipping snapshot '{}': cannot open: {}".format(os.path.basename(snapshot), e))
+                continue
             except zipfile.BadZipFile:
-                raise aiohttp.web.HTTPConflict(text="Cannot extract files from snapshot '{}': not a GNS3 project (invalid zip)".format(os.path.basename(snapshot)))
+                log.warning("Skipping snapshot '{}': not a valid GNS3 project (invalid zip)".format(os.path.basename(snapshot)))
+                continue
 
             # patch the topology with the correct project name and ID
             try:
