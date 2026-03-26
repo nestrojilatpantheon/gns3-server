@@ -808,20 +808,22 @@ class Project:
             log.warning("Closing project '{}' ignored because it is being loaded".format(self.name))
             return
         self._closing = True
-        await self.stop_all()
-        for compute in list(self._project_created_on_compute):
-            try:
-                await compute.post("/projects/{}/close".format(self._id), dont_connect=True)
-            # We don't care if a compute is down at this step
-            except (ComputeError, aiohttp.web.HTTPError, aiohttp.ClientError, TimeoutError):
-                pass
-        self._clean_pictures()
-        self._status = "closed"
-        if not ignore_notification:
-            self.emit_controller_notification("project.closed", self.__json__())
+        try:
+            await self.stop_all()
+            for compute in list(self._project_created_on_compute):
+                try:
+                    await compute.post("/projects/{}/close".format(self._id), dont_connect=True)
+                # We don't care if a compute is down at this step
+                except (ComputeError, aiohttp.web.HTTPError, aiohttp.ClientError, TimeoutError):
+                    pass
+            self._clean_pictures()
+            self._status = "closed"
+            if not ignore_notification:
+                self.emit_controller_notification("project.closed", self.__json__())
 
-        self.reset()
-        self._closing = False
+            self.reset()
+        finally:
+            self._closing = False
 
     def _clean_pictures(self):
         """
@@ -883,6 +885,14 @@ class Project:
             if compute.id != "local":
                 await compute.delete("/projects/{}".format(self._id))
                 self._project_created_on_compute.remove(compute)
+            else:
+                try:
+                    await compute.post("/projects/{}/close".format(self._id), dont_connect=True)
+                except (ComputeError, aiohttp.web.HTTPError, aiohttp.ClientError, TimeoutError):
+                    pass
+                # Use discard (not remove) to avoid KeyError if already removed
+                # by a concurrent close() call
+                self._project_created_on_compute.discard(compute)
 
     @classmethod
     def _get_default_project_directory(cls):

@@ -683,6 +683,57 @@ async def test_open_close(controller):
         project.emit_controller_notification.assert_any_call("project.closed", project.__json__())
 
 
+async def test_close_resets_closing_flag_on_error(controller):
+    """
+    If stop_all() raises, _closing flag must be reset so
+    subsequent close()/open() calls are not permanently blocked.
+    """
+
+    with patch('gns3server.controller.project.Project.emit_controller_notification'):
+        project = Project(controller=controller, name="Test")
+        assert project.status == "opened"
+
+        # Make stop_all raise an exception
+        project.stop_all = AsyncioMagicMock(side_effect=Exception("Compute timeout"))
+
+        with pytest.raises(Exception, match="Compute timeout"):
+            await project.close()
+
+        # The critical assertion: _closing must be False after failure
+        assert project._closing is False
+
+        # Project should still be closable on retry
+        project.stop_all = AsyncioMagicMock()
+        await project.close()
+        assert project.status == "closed"
+
+
+async def test_delete_on_computes_handles_local(controller):
+    """
+    delete_on_computes() must clean up local compute state,
+    not skip it. Otherwise snapshot restore leaves stale state
+    that causes 409 on re-import.
+    """
+
+    with patch('gns3server.controller.project.Project.emit_controller_notification'):
+        project = Project(controller=controller, name="Test")
+
+        local_compute = AsyncioMagicMock()
+        local_compute.id = "local"
+        project._project_created_on_compute = {local_compute}
+
+        await project.delete_on_computes()
+
+        # Local compute should have received a close request
+        local_compute.post.assert_called_once()
+        call_args = local_compute.post.call_args[0]
+        assert "/close" in call_args[0]
+        assert project.id in call_args[0]
+
+        # Compute should be removed from tracking set
+        assert local_compute not in project._project_created_on_compute
+
+
 async def test_open_auto_start(controller):
 
     with patch('gns3server.controller.project.Project.emit_controller_notification'):
